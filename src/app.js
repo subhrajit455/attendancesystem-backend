@@ -13,6 +13,7 @@ const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 const morgan = require('morgan')
 
 const app = express();
+app.set('trust proxy', 1);
 
 app.use(
   helmet({
