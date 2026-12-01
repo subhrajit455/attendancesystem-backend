@@ -1,0 +1,103 @@
+const fs = require('fs');
+const path = require('path');
+const express = require('express');
+const cors = require('cors');
+const helmet = require('helmet');
+const cookieParser = require('cookie-parser');
+const { env } = require('./config/env');
+const { now } = require('./utils/time');
+const staffRoutes = require('./routes/staffRoutes');
+const adminRoutes = require('./routes/adminRoutes');
+const { AppError } = require('./utils/errors');
+const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
+const morgan = require('morgan')
+
+const app = express();
+
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      const normalized = origin ? origin.replace(/\/+$/, '') : '';
+      // Allow requests with no origin (mobile apps, curl, supertest) or configured/dev origins
+      if (
+        !origin ||
+        env.NODE_ENV !== 'production' ||
+        env.CORS_ORIGINS.includes(normalized)
+      ) {
+        return callback(null, true);
+      }
+      return callback(
+        new AppError(
+          403,
+          'CORS_ORIGIN_FORBIDDEN',
+          'Origin not allowed by CORS.',
+          'Open the application from the configured Staff or Admin frontend URL.'
+        )
+      );
+    },
+    credentials: true,
+  })
+);
+
+app.use(express.json({ limit: '1mb' }));
+app.use(cookieParser());
+if(env.NODE_ENV==="development"){
+  app.use(morgan("dev"))
+}
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    success: true,
+    status: 'ok',
+    serverTime: now(),
+  });
+});
+
+app.use('/api/staff', staffRoutes);
+app.use('/api/admin', adminRoutes);
+
+// Serve built Admin & Staff React frontends in single-server/production mode when dist folders exist
+const adminDistDir = path.resolve(__dirname, '../../frontend-admin/dist');
+const adminDistIndex = path.join(adminDistDir, 'index.html');
+const staffDistDir = path.resolve(__dirname, '../../frontend-staff/dist');
+const staffDistIndex = path.join(staffDistDir, 'index.html');
+
+app.use('/admin', express.static(adminDistDir));
+app.use(express.static(adminDistDir, { index: false }));
+app.use(express.static(staffDistDir));
+
+app.use((req, res, next) => {
+  if (
+    req.method !== 'GET' ||
+    req.path.startsWith('/api') ||
+    req.path.startsWith('/assets/')
+  ) {
+    return next();
+  }
+  if (
+    (req.path === '/admin' || req.path.startsWith('/admin/')) &&
+    fs.existsSync(adminDistIndex)
+  ) {
+    return res.sendFile(adminDistIndex);
+  }
+  if (
+    req.path !== '/admin' &&
+    !req.path.startsWith('/admin/') &&
+    fs.existsSync(staffDistIndex)
+  ) {
+    return res.sendFile(staffDistIndex);
+  }
+  return next();
+});
+
+app.use(notFoundHandler);
+app.use(errorHandler);
+
+module.exports = app;
