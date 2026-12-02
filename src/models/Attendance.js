@@ -53,6 +53,19 @@ const attendanceSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    salaryPerMinute: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    payableMinutes: {
+      type: Number,
+      default: 0,
+    },
+    totalSalary: {
+      type: Number,
+      default: 0,
+    },
     approvedExtraHours: {
       type: Number,
       default: null,

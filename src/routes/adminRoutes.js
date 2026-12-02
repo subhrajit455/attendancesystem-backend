@@ -21,6 +21,12 @@ const {
   buildDetailedAttendanceCsv,
   buildSummaryAttendanceCsv,
 } = require('../utils/csv');
+const {
+  parseSalaryPerMinute,
+  resolveSnapshotRate,
+  calculateAttendanceSalary,
+  enrichAttendanceRecordsWithSalary,
+} = require('../utils/salary');
 const { signJwtWithServerClock } = require('../services/staffAuthService');
 const { getOrCreateDisplayQrToken } = require('../services/qrService');
 const { getSettings, updateSettings } = require('../services/settingsService');
@@ -259,12 +265,13 @@ router.post(
   '/staff',
   requireAdmin,
   asyncHandler(async (req, res) => {
-    const { name, phone = '', staffId } = req.body || {};
+    const { name, phone = '', staffId, salaryPerMinute } = req.body || {};
     const cleanName = String(name || '').trim();
     const cleanStaffId = String(staffId || '')
       .trim()
       .toUpperCase();
     const cleanPhone = String(phone || '').trim();
+    const cleanSalaryPerMinute = parseSalaryPerMinute(salaryPerMinute);
 
     if (!cleanName) {
       throw new AppError(
@@ -299,6 +306,7 @@ router.post(
     const staff = await Staff.create({
       name: cleanName,
       phone: cleanPhone,
+      salaryPerMinute: cleanSalaryPerMinute,
       staffId: cleanStaffId,
       passwordHash,
       status: 'active',
@@ -317,6 +325,7 @@ router.post(
         staffId: staff.staffId,
         name: staff.name,
         phone: staff.phone,
+        salaryPerMinute: staff.salaryPerMinute,
         status: staff.status,
         mustChangePassword: true,
       },
@@ -327,6 +336,48 @@ router.post(
       success: true,
       staff: staff.toJSON(),
       temporaryPassword, // Returned ONCE only; never persisted in plaintext
+      serverTime: now(),
+    });
+  })
+);
+
+// Update Staff Salary / Minute
+router.patch(
+  '/staff/:id/salary',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { salaryPerMinute, reason = '' } = req.body || {};
+    const nextRate = parseSalaryPerMinute(salaryPerMinute);
+
+    const staff = await Staff.findById(req.params.id);
+    if (!staff) {
+      throw new AppError(
+        404,
+        'STAFF_NOT_FOUND',
+        'Staff member not found.',
+        'Refresh the staff list and try again.'
+      );
+    }
+
+    const oldRate = Number(staff.salaryPerMinute || 0);
+    staff.salaryPerMinute = nextRate;
+    await staff.save();
+
+    await recordAudit({
+      admin: req.admin.username,
+      action: 'STAFF_SALARY_UPDATED',
+      targetType: 'staff',
+      targetId: staff.staffId,
+      oldValue: { salaryPerMinute: oldRate },
+      newValue: { salaryPerMinute: staff.salaryPerMinute },
+      reason:
+        String(reason || '').trim() ||
+        `Updated salary/min from ${oldRate} to ${staff.salaryPerMinute}`,
+    });
+
+    res.json({
+      success: true,
+      staff: staff.toJSON(),
       serverTime: now(),
     });
   })
@@ -514,11 +565,14 @@ router.get(
   requireAdmin,
   asyncHandler(async (req, res) => {
     const filter = buildAttendanceFilter(req.query);
-    const records = await Attendance.find(filter).sort({ checkIn: -1 });
+    const rawRecords = await Attendance.find(filter).sort({ checkIn: -1 });
+    const { records, totals } =
+      await enrichAttendanceRecordsWithSalary(rawRecords);
     res.json({
       success: true,
       count: records.length,
       records,
+      totals,
       serverTime: now(),
     });
   })
@@ -631,6 +685,25 @@ router.post(
     }
 
     const hasExtra = split.extraMinutes > 0;
+    const snapshotRate = resolveSnapshotRate(staff.salaryPerMinute);
+    const nextStatus = checkOutDate ? 'checked_out' : 'checked_in';
+    const nextExtraStatus = checkOutDate ? (hasExtra ? 'pending' : 'none') : 'none';
+    const nextApprovedExtra = checkOutDate ? (hasExtra ? null : 0) : null;
+    const salaryCalc = calculateAttendanceSalary(
+      {
+        checkIn: checkInDate,
+        checkOut: checkOutDate,
+        status: nextStatus,
+        totalMinutes: split.totalMinutes,
+        regularMinutes: split.regularMinutes,
+        extraMinutes: split.extraMinutes,
+        extraHoursStatus: nextExtraStatus,
+        approvedExtraHours: nextApprovedExtra,
+        salaryPerMinute: snapshotRate,
+      },
+      staff.salaryPerMinute
+    );
+
     const record = await Attendance.create({
       staff: staff._id,
       staffId: staff.staffId,
@@ -643,10 +716,13 @@ router.post(
       extraMinutes: split.extraMinutes,
       regularHours: split.regularHours,
       extraHours: split.extraHours,
-      approvedExtraHours: checkOutDate ? (hasExtra ? null : 0) : null,
-      extraHoursStatus: checkOutDate ? (hasExtra ? 'pending' : 'none') : 'none',
+      salaryPerMinute: snapshotRate,
+      payableMinutes: salaryCalc.payableMinutes,
+      totalSalary: salaryCalc.totalSalary,
+      approvedExtraHours: nextApprovedExtra,
+      extraHoursStatus: nextExtraStatus,
       arrivalStatus,
-      status: checkOutDate ? 'checked_out' : 'checked_in',
+      status: nextStatus,
       needsReview: false,
       source: 'manual_admin',
       notes: notes || cleanReason,
@@ -665,14 +741,20 @@ router.post(
         checkOut: record.checkOut,
         regularHours: record.regularHours,
         extraHours: record.extraHours,
+        payableMinutes: record.payableMinutes,
+        totalSalary: record.totalSalary,
         source: 'manual_admin',
       },
       reason: cleanReason,
     });
 
+    const { records: enriched } = await enrichAttendanceRecordsWithSalary([
+      record,
+    ]);
+
     res.status(201).json({
       success: true,
-      attendance: record,
+      attendance: enriched[0],
       serverTime: now(),
     });
   })
@@ -826,6 +908,18 @@ router.patch(
       record.notes = String(notes);
     }
 
+    const staffDoc =
+      (await Staff.findById(record.staff)) ||
+      (await Staff.findOne({ staffId: record.staffId }));
+    const fallbackRate = staffDoc ? Number(staffDoc.salaryPerMinute || 0) : 0;
+    record.salaryPerMinute = resolveSnapshotRate(
+      fallbackRate,
+      record.salaryPerMinute
+    );
+    const salaryCalc = calculateAttendanceSalary(record, fallbackRate);
+    record.payableMinutes = salaryCalc.payableMinutes;
+    record.totalSalary = salaryCalc.totalSalary;
+
     await record.save();
 
     const newSnapshot = {
@@ -839,6 +933,8 @@ router.patch(
       extraHours: record.extraHours,
       approvedExtraHours: record.approvedExtraHours,
       extraHoursStatus: record.extraHoursStatus,
+      payableMinutes: record.payableMinutes,
+      totalSalary: record.totalSalary,
       notes: record.notes,
     };
 
@@ -852,9 +948,13 @@ router.patch(
       reason: cleanReason,
     });
 
+    const { records: enriched } = await enrichAttendanceRecordsWithSalary([
+      record,
+    ]);
+
     res.json({
       success: true,
-      attendance: record,
+      attendance: enriched[0],
       serverTime: now(),
     });
   })
@@ -918,6 +1018,18 @@ router.patch(
       );
     }
 
+    const staffDoc =
+      (await Staff.findById(record.staff)) ||
+      (await Staff.findOne({ staffId: record.staffId }));
+    const fallbackRate = staffDoc ? Number(staffDoc.salaryPerMinute || 0) : 0;
+    record.salaryPerMinute = resolveSnapshotRate(
+      fallbackRate,
+      record.salaryPerMinute
+    );
+    const salaryCalc = calculateAttendanceSalary(record, fallbackRate);
+    record.payableMinutes = salaryCalc.payableMinutes;
+    record.totalSalary = salaryCalc.totalSalary;
+
     await record.save();
 
     await recordAudit({
@@ -931,14 +1043,20 @@ router.patch(
         extraHours: record.extraHours,
         approvedExtraHours: record.approvedExtraHours,
         extraHoursStatus: record.extraHoursStatus,
+        payableMinutes: record.payableMinutes,
+        totalSalary: record.totalSalary,
       },
       reason:
         String(reason || '').trim() || `Extra hours ${decision}d by admin`,
     });
 
+    const { records: enriched } = await enrichAttendanceRecordsWithSalary([
+      record,
+    ]);
+
     res.json({
       success: true,
-      attendance: record,
+      attendance: enriched[0],
       serverTime: now(),
     });
   })
@@ -950,7 +1068,11 @@ router.get(
   requireAdmin,
   asyncHandler(async (req, res) => {
     const filter = buildAttendanceFilter(req.query);
-    const records = await Attendance.find(filter).sort({ date: -1, checkIn: -1 });
+    const rawRecords = await Attendance.find(filter).sort({
+      date: -1,
+      checkIn: -1,
+    });
+    const { records } = await enrichAttendanceRecordsWithSalary(rawRecords);
 
     const byStaff = new Map();
     for (const r of records) {
@@ -958,6 +1080,7 @@ router.get(
         byStaff.set(r.staffId, {
           staffId: r.staffId,
           staffName: r.staffName,
+          salaryPerMinute: Number(r.salaryPerMinute || 0),
           totalSessions: 0,
           completedSessions: 0,
           lateCount: 0,
@@ -966,9 +1089,14 @@ router.get(
           regularMinutes: 0,
           rawExtraHours: 0,
           approvedExtraHours: 0,
+          totalPayableMinutes: 0,
+          totalSalary: 0,
         });
       }
       const agg = byStaff.get(r.staffId);
+      if (!agg.salaryPerMinute && Number(r.salaryPerMinute || 0) > 0) {
+        agg.salaryPerMinute = Number(r.salaryPerMinute);
+      }
       agg.totalSessions += 1;
       if (r.status === 'checked_out') agg.completedSessions += 1;
       if (r.arrivalStatus === 'late') agg.lateCount += 1;
@@ -983,6 +1111,8 @@ router.get(
       ) {
         agg.approvedExtraHours += Number(r.approvedExtraHours || 0);
       }
+      agg.totalPayableMinutes += Number(r.payableMinutes || 0);
+      agg.totalSalary += Number(r.totalSalary || 0);
     }
 
     const summary = Array.from(byStaff.values())
@@ -992,6 +1122,7 @@ router.get(
         totalRegularHours: Number((s.regularMinutes / 60).toFixed(2)),
         totalRawExtraHours: Number(s.rawExtraHours.toFixed(2)),
         totalApprovedExtraHours: Number(s.approvedExtraHours.toFixed(2)),
+        totalSalary: Number(s.totalSalary.toFixed(2)),
       }));
 
     res.json({
@@ -1013,7 +1144,11 @@ router.get(
     const type = req.query.type === 'summary' ? 'summary' : 'detailed';
     const filter = buildAttendanceFilter(req.query);
     const settings = await getSettings();
-    const records = await Attendance.find(filter).sort({ date: -1, checkIn: -1 });
+    const rawRecords = await Attendance.find(filter).sort({
+      date: -1,
+      checkIn: -1,
+    });
+    const { records } = await enrichAttendanceRecordsWithSalary(rawRecords);
 
     const csvContent =
       type === 'summary'

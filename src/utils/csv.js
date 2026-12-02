@@ -33,6 +33,9 @@ function buildDetailedAttendanceCsv(records, timezone = 'Asia/Kolkata') {
     'Extra Hours (Raw)',
     'Approved Extra Hours',
     'Extra Hours Status',
+    'Salary / Min',
+    'Payable Minutes',
+    'Calculated Salary',
     'Needs Review',
     'Source',
     'Notes',
@@ -53,6 +56,9 @@ function buildDetailedAttendanceCsv(records, timezone = 'Asia/Kolkata') {
       ? Number(r.approvedExtraHours).toFixed(2)
       : '',
     r.extraHoursStatus || 'none',
+    Number(r.salaryPerMinute || 0).toFixed(2),
+    Math.max(0, Math.floor(Number(r.payableMinutes || 0))),
+    Number(r.totalSalary || 0).toFixed(2),
     r.needsReview ? 'YES' : 'NO',
     r.source,
     r.notes || '',
@@ -70,6 +76,7 @@ function buildSummaryAttendanceCsv(records) {
       byStaff.set(key, {
         staffId: r.staffId,
         staffName: r.staffName,
+        salaryPerMinute: Number(r.salaryPerMinute || 0),
         totalSessions: 0,
         completedSessions: 0,
         lateCount: 0,
@@ -78,9 +85,14 @@ function buildSummaryAttendanceCsv(records) {
         regularMinutes: 0,
         rawExtraHours: 0,
         approvedExtraHours: 0,
+        payableMinutes: 0,
+        totalSalary: 0,
       });
     }
     const agg = byStaff.get(key);
+    if (!agg.salaryPerMinute && Number(r.salaryPerMinute || 0) > 0) {
+      agg.salaryPerMinute = Number(r.salaryPerMinute);
+    }
     agg.totalSessions += 1;
     if (r.status === 'checked_out') agg.completedSessions += 1;
     if (r.arrivalStatus === 'late') agg.lateCount += 1;
@@ -95,11 +107,14 @@ function buildSummaryAttendanceCsv(records) {
     ) {
       agg.approvedExtraHours += Number(r.approvedExtraHours || 0);
     }
+    agg.payableMinutes += Number(r.payableMinutes || 0);
+    agg.totalSalary += Number(r.totalSalary || 0);
   }
 
   const headers = [
     'Staff ID',
     'Staff Name',
+    'Salary / Min',
     'Total Sessions',
     'Completed Sessions',
     'Late Arrivals',
@@ -108,6 +123,8 @@ function buildSummaryAttendanceCsv(records) {
     'Total Regular Hours',
     'Total Raw Extra Hours',
     'Total Approved Extra Hours',
+    'Total Payable Minutes',
+    'Total Salary',
   ];
 
   const rows = Array.from(byStaff.values())
@@ -115,6 +132,7 @@ function buildSummaryAttendanceCsv(records) {
     .map((s) => [
       s.staffId,
       s.staffName,
+      s.salaryPerMinute.toFixed(2),
       s.totalSessions,
       s.completedSessions,
       s.lateCount,
@@ -123,6 +141,8 @@ function buildSummaryAttendanceCsv(records) {
       (s.regularMinutes / 60).toFixed(2),
       s.rawExtraHours.toFixed(2),
       s.approvedExtraHours.toFixed(2),
+      Math.max(0, Math.floor(s.payableMinutes)),
+      s.totalSalary.toFixed(2),
     ]);
 
   return toCsv(headers, rows);

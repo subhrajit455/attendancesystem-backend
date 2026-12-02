@@ -1,9 +1,14 @@
 const Attendance = require('../models/Attendance');
+const Staff = require('../models/Staff');
 const QrToken = require('../models/QrToken');
 const ScanPass = require('../models/ScanPass');
 const { getSettings } = require('./settingsService');
 const { recordAudit } = require('./auditService');
 const { now, calculateDurationSplit } = require('../utils/time');
+const {
+  resolveSnapshotRate,
+  calculateAttendanceSalary,
+} = require('../utils/salary');
 
 /**
  * Phase 8 Nightly Automatic Maintenance:
@@ -24,6 +29,16 @@ async function runNightlyMaintenance({
   }
 
   const openSessions = await Attendance.find(openQuery);
+  const openStaffIds = Array.from(
+    new Set(openSessions.map((s) => s.staffId).filter(Boolean))
+  );
+  const staffDocs =
+    openStaffIds.length > 0
+      ? await Staff.find({ staffId: { $in: openStaffIds } })
+      : [];
+  const rateByStaffId = new Map(
+    staffDocs.map((s) => [s.staffId, Number(s.salaryPerMinute || 0)])
+  );
   let autoClosedCount = 0;
 
   for (const session of openSessions) {
@@ -40,6 +55,25 @@ async function runNightlyMaintenance({
       standardWorkHours: settings.standardWorkHours || 8,
       allowExtraHours: false,
     });
+    const fallbackRate = rateByStaffId.get(session.staffId) || 0;
+    const snapshotRate = resolveSnapshotRate(
+      fallbackRate,
+      session.salaryPerMinute
+    );
+    const salaryCalc = calculateAttendanceSalary(
+      {
+        checkIn: session.checkIn,
+        checkOut: closeTime,
+        status: 'auto_closed',
+        totalMinutes: split.totalMinutes,
+        regularMinutes: split.regularMinutes,
+        extraMinutes: 0,
+        extraHoursStatus: 'none',
+        approvedExtraHours: 0,
+        salaryPerMinute: snapshotRate,
+      },
+      fallbackRate
+    );
 
     session.checkOut = closeTime;
     session.status = 'auto_closed';
@@ -51,6 +85,9 @@ async function runNightlyMaintenance({
     session.extraHours = 0;
     session.approvedExtraHours = 0;
     session.extraHoursStatus = 'none';
+    session.salaryPerMinute = snapshotRate;
+    session.payableMinutes = salaryCalc.payableMinutes;
+    session.totalSalary = salaryCalc.totalSalary;
     session.notes = session.notes
       ? `${session.notes} | Auto-closed overnight, needs review`
       : 'Auto-closed, needs review';

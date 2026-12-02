@@ -12,6 +12,11 @@ const staffSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    salaryPerMinute: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     staffId: {
       type: String,
       required: true,
