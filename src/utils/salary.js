@@ -1,4 +1,5 @@
 const Staff = require('../models/Staff');
+<<<<<<< HEAD
 const { getSettings } = require('../services/settingsService');
 const { formatDateKey, now } = require('./time');
 const { AppError } = require('./errors');
@@ -21,6 +22,10 @@ function parseMonthlySalary(value) {
   return Number(parsed.toFixed(2));
 }
 
+=======
+const { AppError } = require('./errors');
+
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
 function parseSalaryPerMinute(value) {
   if (value === undefined || value === null || String(value).trim() === '') {
     return 0;
@@ -37,6 +42,7 @@ function parseSalaryPerMinute(value) {
   return Number(parsed.toFixed(4));
 }
 
+<<<<<<< HEAD
 function parseAdvanceAmount(value) {
   if (value === undefined || value === null || String(value).trim() === '') {
     return 0;
@@ -206,6 +212,8 @@ function resolveSnapshotMonthlySalary(staffMonthlySalary, existingSnapshot = nul
   return null;
 }
 
+=======
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
 function resolveSnapshotRate(staffSalaryPerMinute, existingSnapshot = null) {
   const staffRate = Number(staffSalaryPerMinute || 0);
   if (Number.isFinite(staffRate) && staffRate > 0) {
@@ -222,6 +230,7 @@ function resolveSnapshotRate(staffSalaryPerMinute, existingSnapshot = null) {
   return null;
 }
 
+<<<<<<< HEAD
 function calculateAttendanceSalary(
   record,
   {
@@ -246,6 +255,10 @@ function calculateAttendanceSalary(
       : Number(fallbackMonthlySalary || 0);
 
   const legacyPerMinute =
+=======
+function calculateAttendanceSalary(record, fallbackSalaryPerMinute = 0) {
+  const snapshotRate =
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
     record &&
     record.salaryPerMinute !== null &&
     record.salaryPerMinute !== undefined &&
@@ -253,6 +266,7 @@ function calculateAttendanceSalary(
       ? Number(record.salaryPerMinute)
       : Number(fallbackSalaryPerMinute || 0);
 
+<<<<<<< HEAD
   let hourlyRate = 0;
   let salaryPerMinute = 0;
   let monthlySalary = 0;
@@ -280,6 +294,15 @@ function calculateAttendanceSalary(
       daysInMonth,
       standardWorkHours: safeStandardHours,
       hourlyRate: roundedHourlyRate,
+=======
+  const salaryPerMinute =
+    Number.isFinite(snapshotRate) && snapshotRate >= 0
+      ? Number(snapshotRate.toFixed(4))
+      : 0;
+
+  if (!record || !record.checkOut || record.status === 'checked_in') {
+    return {
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
       salaryPerMinute,
       elapsedSeconds: 0,
       workedMinutes: 0,
@@ -287,17 +310,23 @@ function calculateAttendanceSalary(
       approvedExtraMinutes: 0,
       pendingExtraMinutes: 0,
       payableMinutes: 0,
+<<<<<<< HEAD
       payableHours: 0,
       approvedExtraHoursValue: 0,
       pendingExtraHours: 0,
+=======
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
       regularSalary: 0,
       extraSalary: 0,
       pendingExtraSalary: 0,
       totalSalary: 0,
+<<<<<<< HEAD
       advancePaid,
       advanceStatus,
       remainingSalary: 0,
       extraAdvancePaid: advancePaid > 0 ? advancePaid : 0,
+=======
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
     };
   }
 
@@ -308,10 +337,14 @@ function calculateAttendanceSalary(
       ? Math.max(0, Math.floor((endMs - startMs) / 1000))
       : 0;
 
+<<<<<<< HEAD
   const workedMinutes = Math.max(
     0,
     Math.floor(Number(record.totalMinutes) || 0)
   );
+=======
+  const workedMinutes = Math.max(0, Math.floor(Number(record.totalMinutes) || 0));
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
   const regularMinutes = Math.max(
     0,
     Math.floor(Number(record.regularMinutes) || 0)
@@ -338,6 +371,7 @@ function calculateAttendanceSalary(
   }
 
   const payableMinutes = regularMinutes + approvedExtraMinutes;
+<<<<<<< HEAD
   const payableHours = Number((payableMinutes / 60).toFixed(2));
   const approvedExtraHoursValue = Number(
     (approvedExtraMinutes / 60).toFixed(2)
@@ -374,6 +408,16 @@ function calculateAttendanceSalary(
     daysInMonth,
     standardWorkHours: safeStandardHours,
     hourlyRate: roundedHourlyRate,
+=======
+  const regularSalary = Number((regularMinutes * salaryPerMinute).toFixed(2));
+  const extraSalary = Number((approvedExtraMinutes * salaryPerMinute).toFixed(2));
+  const pendingExtraSalary = Number(
+    (pendingExtraMinutes * salaryPerMinute).toFixed(2)
+  );
+  const totalSalary = Number((payableMinutes * salaryPerMinute).toFixed(2));
+
+  return {
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
     salaryPerMinute,
     elapsedSeconds,
     workedMinutes,
@@ -381,13 +425,17 @@ function calculateAttendanceSalary(
     approvedExtraMinutes,
     pendingExtraMinutes,
     payableMinutes,
+<<<<<<< HEAD
     payableHours,
     approvedExtraHoursValue,
     pendingExtraHours,
+=======
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
     regularSalary,
     extraSalary,
     pendingExtraSalary,
     totalSalary,
+<<<<<<< HEAD
     advancePaid,
     advanceStatus,
     remainingSalary,
@@ -400,6 +448,12 @@ async function enrichAttendanceRecordsWithSalary(records = [], settingsArg = nul
   const timezone = settings.timezone || 'Asia/Kolkata';
   const standardWorkHours = Number(settings.standardWorkHours || 8);
 
+=======
+  };
+}
+
+async function enrichAttendanceRecordsWithSalary(records = []) {
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
   if (!Array.isArray(records) || records.length === 0) {
     return {
       records: [],
@@ -407,12 +461,18 @@ async function enrichAttendanceRecordsWithSalary(records = [], settingsArg = nul
         totalSessions: 0,
         completedSessions: 0,
         totalPayableMinutes: 0,
+<<<<<<< HEAD
         totalPayableHours: 0,
         totalPendingExtraMinutes: 0,
         totalSalary: 0,
         totalPendingExtraSalary: 0,
         totalAdvancePaid: 0,
         totalExtraAdvancePaid: 0,
+=======
+        totalPendingExtraMinutes: 0,
+        totalSalary: 0,
+        totalPendingExtraSalary: 0,
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
       },
     };
   }
@@ -425,13 +485,20 @@ async function enrichAttendanceRecordsWithSalary(records = [], settingsArg = nul
       ? await Staff.find({ staffId: { $in: staffIds } })
       : [];
 
+<<<<<<< HEAD
   const staffByStaffId = new Map(staffDocs.map((s) => [s.staffId, s]));
+=======
+  const rateByStaffId = new Map(
+    staffDocs.map((s) => [s.staffId, Number(s.salaryPerMinute || 0)])
+  );
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
 
   let completedSessions = 0;
   let totalPayableMinutes = 0;
   let totalPendingExtraMinutes = 0;
   let totalSalary = 0;
   let totalPendingExtraSalary = 0;
+<<<<<<< HEAD
   let totalAdvancePaid = 0;
   let totalExtraAdvancePaid = 0;
 
@@ -457,6 +524,13 @@ async function enrichAttendanceRecordsWithSalary(records = [], settingsArg = nul
       standardWorkHours,
     });
     const schedule = computePayScheduleDates(joiningDateKey, obj.date);
+=======
+
+  const enriched = records.map((doc) => {
+    const obj = typeof doc.toJSON === 'function' ? doc.toJSON() : { ...doc };
+    const fallbackRate = rateByStaffId.get(obj.staffId) || 0;
+    const calc = calculateAttendanceSalary(obj, fallbackRate);
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
 
     if (obj.checkOut && obj.status !== 'checked_in') {
       completedSessions += 1;
@@ -465,6 +539,7 @@ async function enrichAttendanceRecordsWithSalary(records = [], settingsArg = nul
     totalPendingExtraMinutes += calc.pendingExtraMinutes;
     totalSalary += calc.totalSalary;
     totalPendingExtraSalary += calc.pendingExtraSalary;
+<<<<<<< HEAD
     totalAdvancePaid += calc.advancePaid;
     totalExtraAdvancePaid += calc.extraAdvancePaid;
 
@@ -482,10 +557,21 @@ async function enrichAttendanceRecordsWithSalary(records = [], settingsArg = nul
       approvedExtraHoursValue: calc.approvedExtraHoursValue,
       pendingExtraMinutes: calc.pendingExtraMinutes,
       pendingExtraHours: calc.pendingExtraHours,
+=======
+
+    return {
+      ...obj,
+      salaryPerMinute: calc.salaryPerMinute,
+      elapsedSeconds: calc.elapsedSeconds,
+      payableMinutes: calc.payableMinutes,
+      approvedExtraMinutes: calc.approvedExtraMinutes,
+      pendingExtraMinutes: calc.pendingExtraMinutes,
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
       regularSalary: calc.regularSalary,
       extraSalary: calc.extraSalary,
       pendingExtraSalary: calc.pendingExtraSalary,
       totalSalary: calc.totalSalary,
+<<<<<<< HEAD
       advancePaid: calc.advancePaid,
       advanceNotes: obj.advanceNotes || '',
       advanceStatus: calc.advanceStatus,
@@ -497,6 +583,8 @@ async function enrichAttendanceRecordsWithSalary(records = [], settingsArg = nul
       monthlyPayDate: schedule.monthlyPayDate,
       monthCycleNumber: schedule.monthCycleNumber,
       monthlyCycleDays: schedule.monthlyCycleDays,
+=======
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
     };
   });
 
@@ -506,17 +594,24 @@ async function enrichAttendanceRecordsWithSalary(records = [], settingsArg = nul
       totalSessions: enriched.length,
       completedSessions,
       totalPayableMinutes,
+<<<<<<< HEAD
       totalPayableHours: Number((totalPayableMinutes / 60).toFixed(2)),
       totalPendingExtraMinutes,
       totalSalary: Number(totalSalary.toFixed(2)),
       totalPendingExtraSalary: Number(totalPendingExtraSalary.toFixed(2)),
       totalAdvancePaid: Number(totalAdvancePaid.toFixed(2)),
       totalExtraAdvancePaid: Number(totalExtraAdvancePaid.toFixed(2)),
+=======
+      totalPendingExtraMinutes,
+      totalSalary: Number(totalSalary.toFixed(2)),
+      totalPendingExtraSalary: Number(totalPendingExtraSalary.toFixed(2)),
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
     },
   };
 }
 
 module.exports = {
+<<<<<<< HEAD
   parseMonthlySalary,
   parseSalaryPerMinute,
   parseAdvanceAmount,
@@ -524,6 +619,9 @@ module.exports = {
   getDaysInCalendarMonth,
   computePayScheduleDates,
   resolveSnapshotMonthlySalary,
+=======
+  parseSalaryPerMinute,
+>>>>>>> d008f561aa6477571f270be48d09e470a59a3ce9
   resolveSnapshotRate,
   calculateAttendanceSalary,
   enrichAttendanceRecordsWithSalary,
