@@ -22,7 +22,12 @@ const {
   buildSummaryAttendanceCsv,
 } = require('../utils/csv');
 const {
+  parseMonthlySalary,
   parseSalaryPerMinute,
+  parseAdvanceAmount,
+  parseJoiningDate,
+  computePayScheduleDates,
+  resolveSnapshotMonthlySalary,
   resolveSnapshotRate,
   calculateAttendanceSalary,
   enrichAttendanceRecordsWithSalary,
@@ -232,10 +237,14 @@ router.get(
       query.$or = [{ name: regex }, { staffId: regex }, { phone: regex }];
     }
 
-    const [staffDocs, openSessions] = await Promise.all([
+    const [staffDocs, openSessions, settings] = await Promise.all([
       Staff.find(query).sort({ staffId: 1 }),
       Attendance.find({ checkOut: null }, { staff: 1, checkIn: 1, source: 1 }),
+      getSettings(),
     ]);
+
+    const timezone = settings.timezone || 'Asia/Kolkata';
+    const todayKey = formatDateKey(currentNow, timezone);
 
     const openMap = new Map(
       openSessions.map((s) => [String(s.staff), s])
@@ -244,8 +253,16 @@ router.get(
     const staff = staffDocs.map((doc) => {
       const obj = doc.toJSON();
       const open = openMap.get(String(doc._id)) || null;
+      const effectiveJoiningDate =
+        obj.joiningDate ||
+        (doc.createdAt ? formatDateKey(doc.createdAt, timezone) : todayKey);
+      const schedule = computePayScheduleDates(effectiveJoiningDate, todayKey);
       return {
         ...obj,
+        joiningDate: schedule.joiningDate,
+        weeklyPayDate: schedule.weeklyPayDate,
+        monthlyPayDate: schedule.monthlyPayDate,
+        monthlyCycleDays: schedule.monthlyCycleDays,
         isLocked: Boolean(doc.lockedUntil && doc.lockedUntil > currentNow),
         hasOpenSession: Boolean(open),
         openSession: open,
@@ -265,13 +282,27 @@ router.post(
   '/staff',
   requireAdmin,
   asyncHandler(async (req, res) => {
-    const { name, phone = '', staffId, salaryPerMinute } = req.body || {};
+    const {
+      name,
+      phone = '',
+      staffId,
+      totalSalary,
+      monthlySalary,
+      salaryPerMinute,
+      joiningDate,
+    } = req.body || {};
+    const settings = await getSettings();
     const cleanName = String(name || '').trim();
     const cleanStaffId = String(staffId || '')
       .trim()
       .toUpperCase();
     const cleanPhone = String(phone || '').trim();
+    const cleanTotalSalary = parseMonthlySalary(totalSalary ?? monthlySalary);
     const cleanSalaryPerMinute = parseSalaryPerMinute(salaryPerMinute);
+    const cleanJoiningDate = parseJoiningDate(
+      joiningDate,
+      settings.timezone || 'Asia/Kolkata'
+    );
 
     if (!cleanName) {
       throw new AppError(
@@ -306,7 +337,9 @@ router.post(
     const staff = await Staff.create({
       name: cleanName,
       phone: cleanPhone,
+      totalSalary: cleanTotalSalary,
       salaryPerMinute: cleanSalaryPerMinute,
+      joiningDate: cleanJoiningDate,
       staffId: cleanStaffId,
       passwordHash,
       status: 'active',
@@ -325,29 +358,47 @@ router.post(
         staffId: staff.staffId,
         name: staff.name,
         phone: staff.phone,
+        totalSalary: staff.totalSalary,
         salaryPerMinute: staff.salaryPerMinute,
+        joiningDate: staff.joiningDate,
         status: staff.status,
         mustChangePassword: true,
       },
       reason: 'Initial staff registration',
     });
 
+    const schedule = computePayScheduleDates(
+      staff.joiningDate,
+      formatDateKey(now(), settings.timezone || 'Asia/Kolkata')
+    );
+
     res.status(201).json({
       success: true,
-      staff: staff.toJSON(),
+      staff: {
+        ...staff.toJSON(),
+        weeklyPayDate: schedule.weeklyPayDate,
+        monthlyPayDate: schedule.monthlyPayDate,
+        monthlyCycleDays: schedule.monthlyCycleDays,
+      },
       temporaryPassword, // Returned ONCE only; never persisted in plaintext
       serverTime: now(),
     });
   })
 );
 
-// Update Staff Salary / Minute
+// Update Staff Total Salary / Joining Date / Rate
 router.patch(
   '/staff/:id/salary',
   requireAdmin,
   asyncHandler(async (req, res) => {
-    const { salaryPerMinute, reason = '' } = req.body || {};
-    const nextRate = parseSalaryPerMinute(salaryPerMinute);
+    const {
+      totalSalary,
+      monthlySalary,
+      salaryPerMinute,
+      joiningDate,
+      reason = '',
+    } = req.body || {};
+    const settings = await getSettings();
 
     const staff = await Staff.findById(req.params.id);
     if (!staff) {
@@ -359,8 +410,25 @@ router.patch(
       );
     }
 
-    const oldRate = Number(staff.salaryPerMinute || 0);
-    staff.salaryPerMinute = nextRate;
+    const oldState = {
+      totalSalary: Number(staff.totalSalary || 0),
+      salaryPerMinute: Number(staff.salaryPerMinute || 0),
+      joiningDate: staff.joiningDate || null,
+    };
+
+    if (totalSalary !== undefined || monthlySalary !== undefined) {
+      staff.totalSalary = parseMonthlySalary(totalSalary ?? monthlySalary);
+    }
+    if (salaryPerMinute !== undefined) {
+      staff.salaryPerMinute = parseSalaryPerMinute(salaryPerMinute);
+    }
+    if (joiningDate !== undefined) {
+      staff.joiningDate = parseJoiningDate(
+        joiningDate,
+        settings.timezone || 'Asia/Kolkata'
+      );
+    }
+
     await staff.save();
 
     await recordAudit({
@@ -368,16 +436,34 @@ router.patch(
       action: 'STAFF_SALARY_UPDATED',
       targetType: 'staff',
       targetId: staff.staffId,
-      oldValue: { salaryPerMinute: oldRate },
-      newValue: { salaryPerMinute: staff.salaryPerMinute },
+      oldValue: oldState,
+      newValue: {
+        totalSalary: staff.totalSalary,
+        salaryPerMinute: staff.salaryPerMinute,
+        joiningDate: staff.joiningDate,
+      },
       reason:
         String(reason || '').trim() ||
-        `Updated salary/min from ${oldRate} to ${staff.salaryPerMinute}`,
+        `Updated payroll details for ${staff.staffId}`,
     });
+
+    const todayKey = formatDateKey(now(), settings.timezone || 'Asia/Kolkata');
+    const effectiveJoiningDate =
+      staff.joiningDate ||
+      (staff.createdAt
+        ? formatDateKey(staff.createdAt, settings.timezone || 'Asia/Kolkata')
+        : todayKey);
+    const schedule = computePayScheduleDates(effectiveJoiningDate, todayKey);
 
     res.json({
       success: true,
-      staff: staff.toJSON(),
+      staff: {
+        ...staff.toJSON(),
+        joiningDate: schedule.joiningDate,
+        weeklyPayDate: schedule.weeklyPayDate,
+        monthlyPayDate: schedule.monthlyPayDate,
+        monthlyCycleDays: schedule.monthlyCycleDays,
+      },
       serverTime: now(),
     });
   })
@@ -685,12 +771,14 @@ router.post(
     }
 
     const hasExtra = split.extraMinutes > 0;
+    const snapshotMonthly = resolveSnapshotMonthlySalary(staff.totalSalary);
     const snapshotRate = resolveSnapshotRate(staff.salaryPerMinute);
     const nextStatus = checkOutDate ? 'checked_out' : 'checked_in';
     const nextExtraStatus = checkOutDate ? (hasExtra ? 'pending' : 'none') : 'none';
     const nextApprovedExtra = checkOutDate ? (hasExtra ? null : 0) : null;
     const salaryCalc = calculateAttendanceSalary(
       {
+        date: dateKey,
         checkIn: checkInDate,
         checkOut: checkOutDate,
         status: nextStatus,
@@ -699,9 +787,14 @@ router.post(
         extraMinutes: split.extraMinutes,
         extraHoursStatus: nextExtraStatus,
         approvedExtraHours: nextApprovedExtra,
+        monthlyTotalSalary: snapshotMonthly,
         salaryPerMinute: snapshotRate,
       },
-      staff.salaryPerMinute
+      {
+        fallbackMonthlySalary: staff.totalSalary,
+        fallbackSalaryPerMinute: staff.salaryPerMinute,
+        standardWorkHours: settings.standardWorkHours || 8,
+      }
     );
 
     const record = await Attendance.create({
@@ -716,6 +809,7 @@ router.post(
       extraMinutes: split.extraMinutes,
       regularHours: split.regularHours,
       extraHours: split.extraHours,
+      monthlyTotalSalary: snapshotMonthly,
       salaryPerMinute: snapshotRate,
       payableMinutes: salaryCalc.payableMinutes,
       totalSalary: salaryCalc.totalSalary,
@@ -911,12 +1005,21 @@ router.patch(
     const staffDoc =
       (await Staff.findById(record.staff)) ||
       (await Staff.findOne({ staffId: record.staffId }));
+    const fallbackMonthly = staffDoc ? Number(staffDoc.totalSalary || 0) : 0;
     const fallbackRate = staffDoc ? Number(staffDoc.salaryPerMinute || 0) : 0;
+    record.monthlyTotalSalary = resolveSnapshotMonthlySalary(
+      fallbackMonthly,
+      record.monthlyTotalSalary
+    );
     record.salaryPerMinute = resolveSnapshotRate(
       fallbackRate,
       record.salaryPerMinute
     );
-    const salaryCalc = calculateAttendanceSalary(record, fallbackRate);
+    const salaryCalc = calculateAttendanceSalary(record, {
+      fallbackMonthlySalary: fallbackMonthly,
+      fallbackSalaryPerMinute: fallbackRate,
+      standardWorkHours: settings.standardWorkHours || 8,
+    });
     record.payableMinutes = salaryCalc.payableMinutes;
     record.totalSalary = salaryCalc.totalSalary;
 
@@ -1018,15 +1121,27 @@ router.patch(
       );
     }
 
-    const staffDoc =
-      (await Staff.findById(record.staff)) ||
-      (await Staff.findOne({ staffId: record.staffId }));
+    const [staffDoc, settings] = await Promise.all([
+      Staff.findById(record.staff).then(
+        (doc) => doc || Staff.findOne({ staffId: record.staffId })
+      ),
+      getSettings(),
+    ]);
+    const fallbackMonthly = staffDoc ? Number(staffDoc.totalSalary || 0) : 0;
     const fallbackRate = staffDoc ? Number(staffDoc.salaryPerMinute || 0) : 0;
+    record.monthlyTotalSalary = resolveSnapshotMonthlySalary(
+      fallbackMonthly,
+      record.monthlyTotalSalary
+    );
     record.salaryPerMinute = resolveSnapshotRate(
       fallbackRate,
       record.salaryPerMinute
     );
-    const salaryCalc = calculateAttendanceSalary(record, fallbackRate);
+    const salaryCalc = calculateAttendanceSalary(record, {
+      fallbackMonthlySalary: fallbackMonthly,
+      fallbackSalaryPerMinute: fallbackRate,
+      standardWorkHours: settings.standardWorkHours || 8,
+    });
     record.payableMinutes = salaryCalc.payableMinutes;
     record.totalSalary = salaryCalc.totalSalary;
 
@@ -1050,13 +1165,71 @@ router.patch(
         String(reason || '').trim() || `Extra hours ${decision}d by admin`,
     });
 
-    const { records: enriched } = await enrichAttendanceRecordsWithSalary([
-      record,
-    ]);
+    const { records: enriched } = await enrichAttendanceRecordsWithSalary(
+      [record],
+      settings
+    );
 
     res.json({
       success: true,
       attendance: enriched[0],
+      serverTime: now(),
+    });
+  })
+);
+
+// Record / Update Advance Payment on an Attendance Session
+router.patch(
+  '/attendance/:id/advance-pay',
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const { advancePaid, note = '', notes = '', reason = '' } = req.body || {};
+    const nextAdvance = parseAdvanceAmount(advancePaid);
+
+    const record = await Attendance.findById(req.params.id);
+    if (!record) {
+      throw new AppError(
+        404,
+        'ATTENDANCE_NOT_FOUND',
+        'Attendance record not found.',
+        'Refresh the attendance list and try again.'
+      );
+    }
+
+    const oldAdvance = Number(record.advancePaid || 0);
+    record.advancePaid = nextAdvance;
+    record.advanceNote = String(note || notes || '').trim();
+    record.advanceUpdatedAt = now();
+    await record.save();
+
+    const settings = await getSettings();
+    const { records: enriched } = await enrichAttendanceRecordsWithSalary(
+      [record],
+      settings
+    );
+    const enrichedRecord = enriched[0];
+
+    await recordAudit({
+      admin: req.admin.username,
+      action: 'ADVANCE_PAY_UPDATED',
+      targetType: 'attendance',
+      targetId: String(record._id),
+      oldValue: { advancePaid: oldAdvance },
+      newValue: {
+        staffId: record.staffId,
+        advancePaid: enrichedRecord.advancePaid,
+        totalSalary: enrichedRecord.totalSalary,
+        advanceStatus: enrichedRecord.advanceStatus,
+        extraAdvancePaid: enrichedRecord.extraAdvancePaid,
+      },
+      reason:
+        String(reason || note || notes || '').trim() ||
+        `Advance payment set to ${enrichedRecord.advancePaid}`,
+    });
+
+    res.json({
+      success: true,
+      attendance: enrichedRecord,
       serverTime: now(),
     });
   })
@@ -1080,7 +1253,11 @@ router.get(
         byStaff.set(r.staffId, {
           staffId: r.staffId,
           staffName: r.staffName,
+          joiningDate: r.joiningDate || '',
+          monthlySalary: Number(r.monthlySalary || 0),
           salaryPerMinute: Number(r.salaryPerMinute || 0),
+          weeklyPayDate: r.weeklyPayDate || '',
+          monthlyPayDate: r.monthlyPayDate || '',
           totalSessions: 0,
           completedSessions: 0,
           lateCount: 0,
@@ -1091,12 +1268,20 @@ router.get(
           approvedExtraHours: 0,
           totalPayableMinutes: 0,
           totalSalary: 0,
+          totalAdvancePaid: 0,
+          totalExtraAdvancePaid: 0,
         });
       }
       const agg = byStaff.get(r.staffId);
+      if (!agg.monthlySalary && Number(r.monthlySalary || 0) > 0) {
+        agg.monthlySalary = Number(r.monthlySalary);
+      }
       if (!agg.salaryPerMinute && Number(r.salaryPerMinute || 0) > 0) {
         agg.salaryPerMinute = Number(r.salaryPerMinute);
       }
+      if (!agg.joiningDate && r.joiningDate) agg.joiningDate = r.joiningDate;
+      if (!agg.weeklyPayDate && r.weeklyPayDate) agg.weeklyPayDate = r.weeklyPayDate;
+      if (!agg.monthlyPayDate && r.monthlyPayDate) agg.monthlyPayDate = r.monthlyPayDate;
       agg.totalSessions += 1;
       if (r.status === 'checked_out') agg.completedSessions += 1;
       if (r.arrivalStatus === 'late') agg.lateCount += 1;
@@ -1113,6 +1298,8 @@ router.get(
       }
       agg.totalPayableMinutes += Number(r.payableMinutes || 0);
       agg.totalSalary += Number(r.totalSalary || 0);
+      agg.totalAdvancePaid += Number(r.advancePaid || 0);
+      agg.totalExtraAdvancePaid += Number(r.extraAdvancePaid || 0);
     }
 
     const summary = Array.from(byStaff.values())
@@ -1123,6 +1310,8 @@ router.get(
         totalRawExtraHours: Number(s.rawExtraHours.toFixed(2)),
         totalApprovedExtraHours: Number(s.approvedExtraHours.toFixed(2)),
         totalSalary: Number(s.totalSalary.toFixed(2)),
+        totalAdvancePaid: Number(s.totalAdvancePaid.toFixed(2)),
+        totalExtraAdvancePaid: Number(s.totalExtraAdvancePaid.toFixed(2)),
       }));
 
     res.json({

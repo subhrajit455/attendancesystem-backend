@@ -24,6 +24,7 @@ function buildDetailedAttendanceCsv(records, timezone = 'Asia/Kolkata') {
     'Date',
     'Staff ID',
     'Staff Name',
+    'Joining Date',
     'Check In',
     'Check Out',
     'Arrival Status',
@@ -33,9 +34,14 @@ function buildDetailedAttendanceCsv(records, timezone = 'Asia/Kolkata') {
     'Extra Hours (Raw)',
     'Approved Extra Hours',
     'Extra Hours Status',
-    'Salary / Min',
+    'Total Monthly Salary',
+    'Hourly Rate',
     'Payable Minutes',
     'Calculated Salary',
+    'Advance Paid',
+    'Extra Advance Paid',
+    'Weekly Pay Date',
+    'Monthly Pay Date',
     'Needs Review',
     'Source',
     'Notes',
@@ -45,6 +51,7 @@ function buildDetailedAttendanceCsv(records, timezone = 'Asia/Kolkata') {
     r.date,
     r.staffId,
     r.staffName,
+    r.joiningDate || '',
     r.checkIn ? formatTimeDisplay(r.checkIn, timezone) : '',
     r.checkOut ? formatTimeDisplay(r.checkOut, timezone) : 'OPEN',
     r.arrivalStatus,
@@ -56,9 +63,14 @@ function buildDetailedAttendanceCsv(records, timezone = 'Asia/Kolkata') {
       ? Number(r.approvedExtraHours).toFixed(2)
       : '',
     r.extraHoursStatus || 'none',
-    Number(r.salaryPerMinute || 0).toFixed(2),
+    Number(r.monthlySalary || r.monthlyTotalSalary || 0).toFixed(2),
+    Number(r.hourlyRate || 0).toFixed(2),
     Math.max(0, Math.floor(Number(r.payableMinutes || 0))),
     Number(r.totalSalary || 0).toFixed(2),
+    Number(r.advancePaid || 0).toFixed(2),
+    Number(r.extraAdvancePaid || 0).toFixed(2),
+    r.weeklyPayDate || '',
+    r.monthlyPayDate || '',
     r.needsReview ? 'YES' : 'NO',
     r.source,
     r.notes || '',
@@ -76,7 +88,11 @@ function buildSummaryAttendanceCsv(records) {
       byStaff.set(key, {
         staffId: r.staffId,
         staffName: r.staffName,
+        joiningDate: r.joiningDate || '',
+        monthlySalary: Number(r.monthlySalary || r.monthlyTotalSalary || 0),
         salaryPerMinute: Number(r.salaryPerMinute || 0),
+        weeklyPayDate: r.weeklyPayDate || '',
+        monthlyPayDate: r.monthlyPayDate || '',
         totalSessions: 0,
         completedSessions: 0,
         lateCount: 0,
@@ -87,12 +103,20 @@ function buildSummaryAttendanceCsv(records) {
         approvedExtraHours: 0,
         payableMinutes: 0,
         totalSalary: 0,
+        totalAdvancePaid: 0,
+        totalExtraAdvancePaid: 0,
       });
     }
     const agg = byStaff.get(key);
+    if (!agg.monthlySalary && Number(r.monthlySalary || 0) > 0) {
+      agg.monthlySalary = Number(r.monthlySalary);
+    }
     if (!agg.salaryPerMinute && Number(r.salaryPerMinute || 0) > 0) {
       agg.salaryPerMinute = Number(r.salaryPerMinute);
     }
+    if (!agg.joiningDate && r.joiningDate) agg.joiningDate = r.joiningDate;
+    if (!agg.weeklyPayDate && r.weeklyPayDate) agg.weeklyPayDate = r.weeklyPayDate;
+    if (!agg.monthlyPayDate && r.monthlyPayDate) agg.monthlyPayDate = r.monthlyPayDate;
     agg.totalSessions += 1;
     if (r.status === 'checked_out') agg.completedSessions += 1;
     if (r.arrivalStatus === 'late') agg.lateCount += 1;
@@ -109,12 +133,15 @@ function buildSummaryAttendanceCsv(records) {
     }
     agg.payableMinutes += Number(r.payableMinutes || 0);
     agg.totalSalary += Number(r.totalSalary || 0);
+    agg.totalAdvancePaid += Number(r.advancePaid || 0);
+    agg.totalExtraAdvancePaid += Number(r.extraAdvancePaid || 0);
   }
 
   const headers = [
     'Staff ID',
     'Staff Name',
-    'Salary / Min',
+    'Joining Date',
+    'Total Monthly Salary',
     'Total Sessions',
     'Completed Sessions',
     'Late Arrivals',
@@ -125,6 +152,9 @@ function buildSummaryAttendanceCsv(records) {
     'Total Approved Extra Hours',
     'Total Payable Minutes',
     'Total Salary',
+    'Total Advance Paid',
+    'Weekly Pay Date',
+    'Monthly Pay Date',
   ];
 
   const rows = Array.from(byStaff.values())
@@ -132,7 +162,8 @@ function buildSummaryAttendanceCsv(records) {
     .map((s) => [
       s.staffId,
       s.staffName,
-      s.salaryPerMinute.toFixed(2),
+      s.joiningDate,
+      s.monthlySalary.toFixed(2),
       s.totalSessions,
       s.completedSessions,
       s.lateCount,
@@ -143,6 +174,9 @@ function buildSummaryAttendanceCsv(records) {
       s.approvedExtraHours.toFixed(2),
       Math.max(0, Math.floor(s.payableMinutes)),
       s.totalSalary.toFixed(2),
+      s.totalAdvancePaid.toFixed(2),
+      s.weeklyPayDate,
+      s.monthlyPayDate,
     ]);
 
   return toCsv(headers, rows);

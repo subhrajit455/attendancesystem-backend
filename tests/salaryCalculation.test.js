@@ -2,6 +2,7 @@ const app = require('../src/app');
 const { env } = require('../src/config/env');
 const { ensureSeedAdminAndSettings } = require('../src/seed/seedDefaultAdmin');
 const { setTestClock, resetTestClock } = require('../src/utils/time');
+const { computePayScheduleDates } = require('../src/utils/salary');
 const {
   startTestDb,
   clearTestDb,
@@ -11,7 +12,7 @@ const {
 
 jest.setTimeout(60000);
 
-describe('Staff Salary / Minute & Check-In/Out Salary Calculation', () => {
+describe('Total Salary (Hours + Calendar Month), Advance Pay & Pay Dates', () => {
   beforeAll(async () => {
     await startTestDb();
   });
@@ -36,22 +37,23 @@ describe('Staff Salary / Minute & Check-In/Out Salary Calculation', () => {
     return res.body.token;
   }
 
-  test('registers staff with salaryPerMinute, rejects negative rates, and calculates short & overtime session salaries', async () => {
+  test('calculates hourly & overtime salary from Total Salary (30d vs 31d month), tracks green/red Advance Pay, and computes Weekly/Monthly Pay Dates', async () => {
     const adminToken = await loginAsAdmin();
 
-    // Reject negative salary/min
+    // Reject negative totalSalary
     const badRes = await request(app)
       .post('/api/admin/staff')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
-        name: 'Bad Rate',
+        name: 'Bad Salary',
         staffId: 'S-BAD',
-        salaryPerMinute: -5,
+        totalSalary: -1000,
       });
     expect(badRes.status).toBe(400);
-    expect(badRes.body.error.code).toBe('INVALID_SALARY_PER_MINUTE');
+    expect(badRes.body.error.code).toBe('INVALID_TOTAL_SALARY');
 
-    // Register staff with ₹10/min
+    // Register staff with Total Monthly Salary = ₹24,000, Joining Date = 2026-11-10 (30-day November)
+    // In November (30 days * 8h = 240h), hourlyRate = 24000 / 240 = ₹100/hr!
     const regRes = await request(app)
       .post('/api/admin/staff')
       .set('Authorization', `Bearer ${adminToken}`)
@@ -59,142 +61,94 @@ describe('Staff Salary / Minute & Check-In/Out Salary Calculation', () => {
         name: 'Rahul Verma',
         staffId: 'RAHUL123',
         phone: '9800011122',
-        salaryPerMinute: 10,
+        totalSalary: 24000,
+        joiningDate: '2026-11-10',
       });
     expect(regRes.status).toBe(201);
-    expect(regRes.body.staff.salaryPerMinute).toBe(10);
+    expect(regRes.body.staff.totalSalary).toBe(24000);
+    expect(regRes.body.staff.joiningDate).toBe('2026-11-10');
 
-    // 1. Short 3-minute desk session (1:20 PM -> 1:23 PM = 3m * ₹10 = ₹30)
-    setTestClock('2026-12-02T07:50:00.000Z'); // 1:20 PM IST
-    const deskIn = await request(app)
-      .post('/api/admin/attendance/desk-check-in')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ staffId: 'RAHUL123' });
-    expect(deskIn.status).toBe(201);
-
-    setTestClock('2026-12-02T07:53:00.000Z'); // 1:23 PM IST
-    const deskOut = await request(app)
-      .post('/api/admin/attendance/desk-check-out')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ staffId: 'RAHUL123' });
-    expect(deskOut.status).toBe(200);
-    expect(deskOut.body.attendance.payableMinutes).toBe(3);
-    expect(deskOut.body.attendance.totalSalary).toBe(30);
-
-    // 2. Manual overtime session: 9h 30m (480m reg + 90m extra) * ₹10/min
-    const manualRes = await request(app)
+    // Manual shift in November (30d month): 10 hours (8h reg + 2h extra) @ ₹100/hr
+    // Regular = ₹800, Pending Extra = ₹200 -> Approved = ₹1,000!
+    const novShift = await request(app)
       .post('/api/admin/attendance/manual')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
         staffId: 'RAHUL123',
-        checkIn: '2026-12-01T03:30:00.000Z', // 09:00 IST
-        checkOut: '2026-12-01T13:00:00.000Z', // 18:30 IST (570 min)
-        reason: 'Recorded full overtime shift',
+        checkIn: '2026-11-12T03:30:00.000Z', // 09:00 IST on 2026-11-12
+        checkOut: '2026-11-12T13:30:00.000Z', // 19:00 IST (10h = 600m)
+        reason: '10h November shift',
       });
-    expect(manualRes.status).toBe(201);
-    const overtimeId = manualRes.body.attendance._id;
-    expect(manualRes.body.attendance.payableMinutes).toBe(480);
-    expect(manualRes.body.attendance.totalSalary).toBe(4800);
-    expect(manualRes.body.attendance.pendingExtraMinutes).toBe(90);
-    expect(manualRes.body.attendance.pendingExtraSalary).toBe(900);
+    expect(novShift.status).toBe(201);
+    const attId = novShift.body.attendance._id;
+    expect(novShift.body.attendance.daysInMonth).toBe(30);
+    expect(novShift.body.attendance.hourlyRate).toBe(100);
+    expect(novShift.body.attendance.totalSalary).toBe(800); // 8h regular confirmed
+    expect(novShift.body.attendance.pendingExtraSalary).toBe(200); // 2h pending
+    // Joining 2026-11-10 -> Weekly pay = 2026-11-17, Monthly pay = 2026-12-10 (30d cycle)
+    expect(novShift.body.attendance.weeklyPayDate).toBe('2026-11-17');
+    expect(novShift.body.attendance.monthlyPayDate).toBe('2026-12-10');
+    expect(novShift.body.attendance.monthlyCycleDays).toBe(30);
 
-    // Approve extra hours -> 570m * ₹10 = ₹5,700
+    // Approve 2h extra -> Total Salary becomes ₹1,000!
     const approveRes = await request(app)
-      .patch(`/api/admin/attendance/${overtimeId}/extra-hours`)
+      .patch(`/api/admin/attendance/${attId}/extra-hours`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ decision: 'approve' });
     expect(approveRes.status).toBe(200);
-    expect(approveRes.body.attendance.payableMinutes).toBe(570);
-    expect(approveRes.body.attendance.totalSalary).toBe(5700);
-    expect(approveRes.body.attendance.pendingExtraMinutes).toBe(0);
+    expect(approveRes.body.attendance.totalSalary).toBe(1000);
+    expect(approveRes.body.attendance.extraSalary).toBe(200);
 
-    // Adjust extra hours to 0.5h (30m) -> 510m * ₹10 = ₹5,100
-    const adjustRes = await request(app)
-      .patch(`/api/admin/attendance/${overtimeId}/extra-hours`)
+    // Advance Pay Case 1: Salary = ₹1,000, Admin pays ₹500 -> GREEN ('within_salary', remaining ₹500)
+    const advGreen = await request(app)
+      .patch(`/api/admin/attendance/${attId}/advance-pay`)
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({
-        decision: 'adjust',
-        adjustedHours: 0.5,
-        reason: '30m break deducted',
-      });
-    expect(adjustRes.status).toBe(200);
-    expect(adjustRes.body.attendance.payableMinutes).toBe(510);
-    expect(adjustRes.body.attendance.totalSalary).toBe(5100);
+      .send({ advancePaid: 500, note: 'Half advance' });
+    expect(advGreen.status).toBe(200);
+    expect(advGreen.body.attendance.advancePaid).toBe(500);
+    expect(advGreen.body.attendance.advanceStatus).toBe('within_salary');
+    expect(advGreen.body.attendance.remainingSalary).toBe(500);
+    expect(advGreen.body.attendance.extraAdvancePaid).toBe(0);
 
-    // Reject extra hours -> 480m * ₹10 = ₹4,800
-    const rejectRes = await request(app)
-      .patch(`/api/admin/attendance/${overtimeId}/extra-hours`)
+    // Advance Pay Case 2: Salary = ₹1,000, Admin pays ₹1,500 -> RED ('extra_paid', ₹500 extra paid)
+    const advRed = await request(app)
+      .patch(`/api/admin/attendance/${attId}/advance-pay`)
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ decision: 'reject' });
-    expect(rejectRes.status).toBe(200);
-    expect(rejectRes.body.attendance.payableMinutes).toBe(480);
-    expect(rejectRes.body.attendance.totalSalary).toBe(4800);
+      .send({ advancePaid: 1500, note: 'Extra advance given' });
+    expect(advRed.status).toBe(200);
+    expect(advRed.body.attendance.advancePaid).toBe(1500);
+    expect(advRed.body.attendance.advanceStatus).toBe('extra_paid');
+    expect(advRed.body.attendance.remainingSalary).toBe(0);
+    expect(advRed.body.attendance.extraAdvancePaid).toBe(500);
 
-    // Verify GET /api/admin/attendance aggregates totals across both sessions (3m + 480m = 483m -> ₹4,830)
-    const listRes = await request(app)
-      .get('/api/admin/attendance?staffId=RAHUL123')
-      .set('Authorization', `Bearer ${adminToken}`);
-    expect(listRes.status).toBe(200);
-    expect(listRes.body.totals.totalPayableMinutes).toBe(483);
-    expect(listRes.body.totals.totalSalary).toBe(4830);
-
-    // Verify Reports Preview & CSV include salary totals
-    const previewRes = await request(app)
-      .get('/api/admin/reports/preview?staffId=RAHUL123')
-      .set('Authorization', `Bearer ${adminToken}`);
-    expect(previewRes.status).toBe(200);
-    expect(previewRes.body.summary[0].salaryPerMinute).toBe(10);
-    expect(previewRes.body.summary[0].totalPayableMinutes).toBe(483);
-    expect(previewRes.body.summary[0].totalSalary).toBe(4830);
-
-    const summaryCsv = await request(app)
-      .get('/api/admin/reports/export-csv?type=summary&staffId=RAHUL123')
-      .set('Authorization', `Bearer ${adminToken}`);
-    expect(summaryCsv.status).toBe(200);
-    expect(summaryCsv.text).toContain('Total Salary');
-    expect(summaryCsv.text).toContain('4830.00');
-  });
-
-  test('updates salaryPerMinute for existing staff and applies it to unrated sessions', async () => {
-    const adminToken = await loginAsAdmin();
-
-    // Register staff without initial salary/min (defaults to 0)
-    const regRes = await request(app)
-      .post('/api/admin/staff')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({
-        name: 'Test Staff',
-        staffId: 'TEST123',
-      });
-    expect(regRes.status).toBe(201);
-    expect(regRes.body.staff.salaryPerMinute).toBe(0);
-
-    // Record 10-minute manual session while rate was 0
-    await request(app)
+    // 31-day December calendar check: 2026-12-15 shift has 31 days in month & next monthly pay 2027-01-10 (31d cycle)
+    const decShift = await request(app)
       .post('/api/admin/attendance/manual')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
-        staffId: 'TEST123',
-        checkIn: '2026-12-02T04:00:00.000Z',
-        checkOut: '2026-12-02T04:10:00.000Z',
-        reason: '10m test shift',
+        staffId: 'RAHUL123',
+        checkIn: '2026-12-15T03:30:00.000Z',
+        checkOut: '2026-12-15T11:30:00.000Z', // 8h shift in 31d month -> 24000 / 31 = ₹774.19
+        reason: '8h December shift',
       });
+    expect(decShift.status).toBe(201);
+    expect(decShift.body.attendance.daysInMonth).toBe(31);
+    expect(decShift.body.attendance.totalSalary).toBe(774.19);
+    expect(decShift.body.attendance.monthlyPayDate).toBe('2027-01-10');
+    expect(decShift.body.attendance.monthlyCycleDays).toBe(31);
+  });
 
-    // Update salary/min to ₹2.5/min
-    const patchSalary = await request(app)
-      .patch(`/api/admin/staff/${regRes.body.staff._id}/salary`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ salaryPerMinute: 2.5 });
-    expect(patchSalary.status).toBe(200);
-    expect(patchSalary.body.staff.salaryPerMinute).toBe(2.5);
+  test('clamps end-of-month joining dates accurately across 28/29/30/31-day calendar months', () => {
+    // Joined Jan 31, 2026 -> 1st monthly pay in 28-day Feb 2026 is 2026-02-28 (28d cycle)
+    const feb2026 = computePayScheduleDates('2026-01-31', '2026-02-10');
+    expect(feb2026.weeklyPayDate).toBe('2026-02-14');
+    expect(feb2026.monthlyPayDate).toBe('2026-02-28');
+    expect(feb2026.monthlyCycleDays).toBe(28);
 
-    // Unrated session now calculates 10m * ₹2.5 = ₹25
-    const listRes = await request(app)
-      .get('/api/admin/attendance?staffId=TEST123')
-      .set('Authorization', `Bearer ${adminToken}`);
-    expect(listRes.status).toBe(200);
-    expect(listRes.body.records[0].salaryPerMinute).toBe(2.5);
-    expect(listRes.body.records[0].payableMinutes).toBe(10);
-    expect(listRes.body.records[0].totalSalary).toBe(25);
+    // Joined Dec 2, 2026 -> 1st weekly pay = 2026-12-09, 1st monthly pay = 2027-01-02 (31d cycle)
+    const dec2026 = computePayScheduleDates('2026-12-02', '2026-12-02');
+    expect(dec2026.weeklyPayDate).toBe('2026-12-09');
+    expect(dec2026.monthlyPayDate).toBe('2027-01-02');
+    expect(dec2026.monthlyCycleDays).toBe(31);
   });
 });

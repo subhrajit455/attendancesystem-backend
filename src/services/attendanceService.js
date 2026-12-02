@@ -12,6 +12,7 @@ const {
   calculateDurationSplit,
 } = require('../utils/time');
 const {
+  resolveSnapshotMonthlySalary,
   resolveSnapshotRate,
   calculateAttendanceSalary,
 } = require('../utils/salary');
@@ -60,6 +61,7 @@ async function staffCheckIn({ staff, settings, passId, deviceId }) {
       date: dateKey,
       checkIn: checkInTime,
       checkOut: null,
+      monthlyTotalSalary: resolveSnapshotMonthlySalary(staff.totalSalary),
       salaryPerMinute: resolveSnapshotRate(staff.salaryPerMinute),
       payableMinutes: 0,
       totalSalary: 0,
@@ -136,12 +138,17 @@ async function staffCheckOut({ staff, settings, passId, deviceId }) {
   });
 
   const hasExtra = split.extraMinutes > 0;
+  const snapshotMonthly = resolveSnapshotMonthlySalary(
+    staff.totalSalary,
+    openSession.monthlyTotalSalary
+  );
   const snapshotRate = resolveSnapshotRate(
     staff.salaryPerMinute,
     openSession.salaryPerMinute
   );
   const salaryCalc = calculateAttendanceSalary(
     {
+      date: openSession.date,
       checkIn: openSession.checkIn,
       checkOut: checkOutTime,
       status: 'checked_out',
@@ -150,9 +157,15 @@ async function staffCheckOut({ staff, settings, passId, deviceId }) {
       extraMinutes: split.extraMinutes,
       extraHoursStatus: hasExtra ? 'pending' : 'none',
       approvedExtraHours: hasExtra ? null : 0,
+      monthlyTotalSalary: snapshotMonthly,
       salaryPerMinute: snapshotRate,
+      advancePaid: openSession.advancePaid || 0,
     },
-    staff.salaryPerMinute
+    {
+      fallbackMonthlySalary: staff.totalSalary,
+      fallbackSalaryPerMinute: staff.salaryPerMinute,
+      standardWorkHours: settings.standardWorkHours || 8,
+    }
   );
 
   const updated = await Attendance.findOneAndUpdate(
@@ -168,6 +181,7 @@ async function staffCheckOut({ staff, settings, passId, deviceId }) {
         extraHours: split.extraHours,
         extraHoursStatus: hasExtra ? 'pending' : 'none',
         approvedExtraHours: hasExtra ? null : 0,
+        monthlyTotalSalary: snapshotMonthly,
         salaryPerMinute: snapshotRate,
         payableMinutes: salaryCalc.payableMinutes,
         totalSalary: salaryCalc.totalSalary,
@@ -254,6 +268,7 @@ async function adminDeskCheckIn({ staffId, adminUsername, notes = '' }) {
     date: dateKey,
     checkIn: checkInTime,
     checkOut: null,
+    monthlyTotalSalary: resolveSnapshotMonthlySalary(staff.totalSalary),
     salaryPerMinute: resolveSnapshotRate(staff.salaryPerMinute),
     payableMinutes: 0,
     totalSalary: 0,
@@ -324,12 +339,17 @@ async function adminDeskCheckOut({ staffId, adminUsername, notes = '' }) {
     allowExtraHours: true,
   });
   const hasExtra = split.extraMinutes > 0;
+  const snapshotMonthly = resolveSnapshotMonthlySalary(
+    staff.totalSalary,
+    openSession.monthlyTotalSalary
+  );
   const snapshotRate = resolveSnapshotRate(
     staff.salaryPerMinute,
     openSession.salaryPerMinute
   );
   const salaryCalc = calculateAttendanceSalary(
     {
+      date: openSession.date,
       checkIn: openSession.checkIn,
       checkOut: checkOutTime,
       status: 'checked_out',
@@ -338,9 +358,15 @@ async function adminDeskCheckOut({ staffId, adminUsername, notes = '' }) {
       extraMinutes: split.extraMinutes,
       extraHoursStatus: hasExtra ? 'pending' : 'none',
       approvedExtraHours: hasExtra ? null : 0,
+      monthlyTotalSalary: snapshotMonthly,
       salaryPerMinute: snapshotRate,
+      advancePaid: openSession.advancePaid || 0,
     },
-    staff.salaryPerMinute
+    {
+      fallbackMonthlySalary: staff.totalSalary,
+      fallbackSalaryPerMinute: staff.salaryPerMinute,
+      standardWorkHours: settings.standardWorkHours || 8,
+    }
   );
 
   openSession.checkOut = checkOutTime;
@@ -352,6 +378,7 @@ async function adminDeskCheckOut({ staffId, adminUsername, notes = '' }) {
   openSession.extraHours = split.extraHours;
   openSession.extraHoursStatus = hasExtra ? 'pending' : 'none';
   openSession.approvedExtraHours = hasExtra ? null : 0;
+  openSession.monthlyTotalSalary = snapshotMonthly;
   openSession.salaryPerMinute = snapshotRate;
   openSession.payableMinutes = salaryCalc.payableMinutes;
   openSession.totalSalary = salaryCalc.totalSalary;

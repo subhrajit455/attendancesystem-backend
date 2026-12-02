@@ -6,6 +6,7 @@ const { getSettings } = require('./settingsService');
 const { recordAudit } = require('./auditService');
 const { now, calculateDurationSplit } = require('../utils/time');
 const {
+  resolveSnapshotMonthlySalary,
   resolveSnapshotRate,
   calculateAttendanceSalary,
 } = require('../utils/salary');
@@ -36,9 +37,7 @@ async function runNightlyMaintenance({
     openStaffIds.length > 0
       ? await Staff.find({ staffId: { $in: openStaffIds } })
       : [];
-  const rateByStaffId = new Map(
-    staffDocs.map((s) => [s.staffId, Number(s.salaryPerMinute || 0)])
-  );
+  const staffByStaffId = new Map(staffDocs.map((s) => [s.staffId, s]));
   let autoClosedCount = 0;
 
   for (const session of openSessions) {
@@ -55,13 +54,20 @@ async function runNightlyMaintenance({
       standardWorkHours: settings.standardWorkHours || 8,
       allowExtraHours: false,
     });
-    const fallbackRate = rateByStaffId.get(session.staffId) || 0;
+    const staffDoc = staffByStaffId.get(session.staffId) || null;
+    const fallbackMonthly = staffDoc ? Number(staffDoc.totalSalary || 0) : 0;
+    const fallbackRate = staffDoc ? Number(staffDoc.salaryPerMinute || 0) : 0;
+    const snapshotMonthly = resolveSnapshotMonthlySalary(
+      fallbackMonthly,
+      session.monthlyTotalSalary
+    );
     const snapshotRate = resolveSnapshotRate(
       fallbackRate,
       session.salaryPerMinute
     );
     const salaryCalc = calculateAttendanceSalary(
       {
+        date: session.date,
         checkIn: session.checkIn,
         checkOut: closeTime,
         status: 'auto_closed',
@@ -70,9 +76,14 @@ async function runNightlyMaintenance({
         extraMinutes: 0,
         extraHoursStatus: 'none',
         approvedExtraHours: 0,
+        monthlyTotalSalary: snapshotMonthly,
         salaryPerMinute: snapshotRate,
       },
-      fallbackRate
+      {
+        fallbackMonthlySalary: fallbackMonthly,
+        fallbackSalaryPerMinute: fallbackRate,
+        standardWorkHours: settings.standardWorkHours || 8,
+      }
     );
 
     session.checkOut = closeTime;
@@ -85,6 +96,7 @@ async function runNightlyMaintenance({
     session.extraHours = 0;
     session.approvedExtraHours = 0;
     session.extraHoursStatus = 'none';
+    session.monthlyTotalSalary = snapshotMonthly;
     session.salaryPerMinute = snapshotRate;
     session.payableMinutes = salaryCalc.payableMinutes;
     session.totalSalary = salaryCalc.totalSalary;
