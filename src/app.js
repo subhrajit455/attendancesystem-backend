@@ -30,7 +30,7 @@ app.use(
       if (
         !origin ||
         env.NODE_ENV !== 'production' ||
-        env.CORS_ORIGINS.includes(normalized)
+        env.CORS_ORIGINS.includes(normalized) || allowedPagesPattern.test(normal)
       ) {
         return callback(null, true);
       }
