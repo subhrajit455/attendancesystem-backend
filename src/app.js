@@ -22,30 +22,47 @@ app.use(
   })
 );
 
-app.use(
-  cors({
-    origin(origin, callback) {
-      const normalized = origin ? origin.replace(/\/+$/, '') : '';
-      // Allow requests with no origin (mobile apps, curl, supertest) or configured/dev origins
-      if (
-        !origin ||
-        env.NODE_ENV !== 'production' ||
-        env.CORS_ORIGINS.includes(normalized) || allowedPagesPattern.test(normal)
-      ) {
-        return callback(null, true);
-      }
-      return callback(
-        new AppError(
-          403,
-          'CORS_ORIGIN_FORBIDDEN',
-          'Origin not allowed by CORS.',
-          'Open the application from the configured Staff or Admin frontend URL.'
-        )
-      );
-    },
-    credentials: true,
-  })
-);
+const ALLOWED_PAGES_ORIGIN_PATTERN =
+  /^https:\/\/([a-z0-9-]+\.)?attendancesystem-frontend-(admin|staff)\.pages\.dev$/i;
+
+function isCorsOriginAllowed(origin) {
+  if (!origin || env.NODE_ENV !== 'production') {
+    return true;
+  }
+  const normalized = origin.replace(/\/+$/, '');
+  return (
+    env.CORS_ORIGINS.includes(normalized) ||
+    ALLOWED_PAGES_ORIGIN_PATTERN.test(normalized)
+  );
+}
+
+const corsOptions = {
+  origin(origin, callback) {
+    // Allow requests with no origin (mobile apps, curl, supertest) or configured/dev/Pages origins
+    if (isCorsOriginAllowed(origin)) {
+      return callback(null, true);
+    }
+    return callback(
+      new AppError(
+        403,
+        'CORS_ORIGIN_FORBIDDEN',
+        'Origin not allowed by CORS.',
+        'Open the application from the configured Staff or Admin frontend URL.'
+      )
+    );
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'X-Device-Id',
+    'X-Scan-Pass',
+  ],
+  optionsSuccessStatus: 204,
+};
+
+app.use(cors(corsOptions));
 
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());

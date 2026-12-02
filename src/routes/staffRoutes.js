@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const express = require('express');
 const { asyncHandler } = require('../utils/errors');
+const { getCookieOptions } = require('../utils/cookies');
 const { now } = require('../utils/time');
 const {
   extractDeviceAndPass,
@@ -28,11 +29,11 @@ function setStaffSessionCookie(res, sessionToken, sessionExpiresAt) {
     1000,
     new Date(sessionExpiresAt).getTime() - now().getTime()
   );
-  res.cookie('staff_session', sessionToken, {
-    httpOnly: true,
-    sameSite: 'lax',
-    maxAge: maxAgeMs,
-  });
+  res.cookie(
+    'staff_session',
+    sessionToken,
+    getCookieOptions({ httpOnly: true, maxAge: maxAgeMs })
+  );
 }
 
 // Phase 3.2 / Phase 4.2 / Phase 5.1: Redeem single-use QR token for a 3-min scan pass
@@ -51,11 +52,11 @@ router.post(
         authenticatedStaff: req.staff || null,
       });
 
-    res.cookie('attendance_device_id', deviceId, {
-      httpOnly: false,
-      sameSite: 'lax',
-      maxAge: 365 * 24 * 3600 * 1000,
-    });
+    res.cookie(
+      'attendance_device_id',
+      deviceId,
+      getCookieOptions({ httpOnly: false, maxAge: 365 * 24 * 3600 * 1000 })
+    );
 
     if (req.staff) {
       const { nextAction, openSession } =
@@ -195,7 +196,7 @@ router.post(
 router.post(
   '/auth/logout',
   asyncHandler(async (_req, res) => {
-    res.clearCookie('staff_session');
+    res.clearCookie('staff_session', getCookieOptions({ httpOnly: true }));
     res.json({
       success: true,
       serverTime: now(),

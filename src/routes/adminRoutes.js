@@ -5,6 +5,7 @@ const Attendance = require('../models/Attendance');
 const AuditLog = require('../models/AuditLog');
 const { env } = require('../config/env');
 const { AppError, asyncHandler } = require('../utils/errors');
+const { getCookieOptions } = require('../utils/cookies');
 const {
   now,
   formatDateKey,
@@ -99,11 +100,11 @@ router.post(
       12 * 3600
     );
 
-    res.cookie('admin_session', token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      maxAge: 12 * 3600 * 1000,
-    });
+    res.cookie(
+      'admin_session',
+      token,
+      getCookieOptions({ httpOnly: true, maxAge: 12 * 3600 * 1000 })
+    );
 
     res.json({
       success: true,
@@ -118,7 +119,7 @@ router.post(
 router.post(
   '/auth/logout',
   asyncHandler(async (_req, res) => {
-    res.clearCookie('admin_session');
+    res.clearCookie('admin_session', getCookieOptions({ httpOnly: true }));
     res.json({ success: true, serverTime: now() });
   })
 );

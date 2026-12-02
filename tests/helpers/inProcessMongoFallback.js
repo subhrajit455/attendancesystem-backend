@@ -100,6 +100,7 @@ function createPipeRequester(app) {
     put: (p) => buildRequest('PUT', p),
     patch: (p) => buildRequest('PATCH', p),
     delete: (p) => buildRequest('DELETE', p),
+    options: (p) => buildRequest('OPTIONS', p),
   };
 }
 
