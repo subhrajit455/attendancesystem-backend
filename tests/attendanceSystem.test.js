@@ -5,6 +5,7 @@ const { setTestClock, resetTestClock } = require('../src/utils/time');
 const { validate, matchesCron } = require('../src/utils/cronScheduler');
 const { createQrMatrix } = require('../src/utils/qrSvg');
 const Staff = require('../src/models/Staff');
+const Settings = require('../src/models/Settings');
 const QrToken = require('../src/models/QrToken');
 const ScanPass = require('../src/models/ScanPass');
 const Attendance = require('../src/models/Attendance');
@@ -32,6 +33,7 @@ describe('QR Scan + Staff ID & Password Attendance System — End-to-End Integra
     resetTestClock();
     await clearTestDb();
     await ensureSeedAdminAndSettings();
+    await Settings.updateOne({ key: 'global' }, { $set: { standardWorkHours: 8 } });
   });
 
   async function loginAsAdmin() {

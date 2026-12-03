@@ -60,7 +60,7 @@ const settingsSchema = new mongoose.Schema(
     },
     standardWorkHours: {
       type: Number,
-      default: 8,
+      default: 12,
       min: 1,
       max: 16,
     },

@@ -100,7 +100,7 @@ function evaluateArrivalStatus(
 function calculateDurationSplit(
   checkInDate,
   checkOutDate,
-  { standardWorkHours = 8, allowExtraHours = true } = {}
+  { standardWorkHours = 12, allowExtraHours = true } = {}
 ) {
   const startMs = new Date(checkInDate).getTime();
   const endMs = new Date(checkOutDate).getTime();

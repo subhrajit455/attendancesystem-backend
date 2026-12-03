@@ -51,7 +51,7 @@ async function runNightlyMaintenance({
     // Never count extra time on auto-closed forgotten check-outs
     const closeTime = currentNow > session.checkIn ? currentNow : session.checkIn;
     const split = calculateDurationSplit(session.checkIn, closeTime, {
-      standardWorkHours: settings.standardWorkHours || 8,
+      standardWorkHours: settings.standardWorkHours || 12,
       allowExtraHours: false,
     });
     const staffDoc = staffByStaffId.get(session.staffId) || null;
@@ -82,7 +82,7 @@ async function runNightlyMaintenance({
       {
         fallbackMonthlySalary: fallbackMonthly,
         fallbackSalaryPerMinute: fallbackRate,
-        standardWorkHours: settings.standardWorkHours || 8,
+        standardWorkHours: settings.standardWorkHours || 12,
       }
     );
 

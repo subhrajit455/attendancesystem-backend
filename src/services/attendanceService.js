@@ -133,7 +133,7 @@ async function staffCheckOut({ staff, settings, passId, deviceId }) {
   const checkOutTime = now();
   const timezone = settings.timezone || 'Asia/Kolkata';
   const split = calculateDurationSplit(openSession.checkIn, checkOutTime, {
-    standardWorkHours: settings.standardWorkHours || 8,
+    standardWorkHours: settings.standardWorkHours || 12,
     allowExtraHours: true,
   });
 
@@ -164,7 +164,7 @@ async function staffCheckOut({ staff, settings, passId, deviceId }) {
     {
       fallbackMonthlySalary: staff.totalSalary,
       fallbackSalaryPerMinute: staff.salaryPerMinute,
-      standardWorkHours: settings.standardWorkHours || 8,
+      standardWorkHours: settings.standardWorkHours || 12,
     }
   );
 
@@ -335,7 +335,7 @@ async function adminDeskCheckOut({ staffId, adminUsername, notes = '' }) {
   const oldSnapshot = openSession.toObject();
   const checkOutTime = now();
   const split = calculateDurationSplit(openSession.checkIn, checkOutTime, {
-    standardWorkHours: settings.standardWorkHours || 8,
+    standardWorkHours: settings.standardWorkHours || 12,
     allowExtraHours: true,
   });
   const hasExtra = split.extraMinutes > 0;
@@ -365,7 +365,7 @@ async function adminDeskCheckOut({ staffId, adminUsername, notes = '' }) {
     {
       fallbackMonthlySalary: staff.totalSalary,
       fallbackSalaryPerMinute: staff.salaryPerMinute,
-      standardWorkHours: settings.standardWorkHours || 8,
+      standardWorkHours: settings.standardWorkHours || 12,
     }
   );
 

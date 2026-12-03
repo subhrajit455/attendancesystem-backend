@@ -231,21 +231,21 @@ function calculateAttendanceSalary(
       ? {
           fallbackMonthlySalary: 0,
           fallbackSalaryPerMinute: optionsOrFallbackRate,
-          standardWorkHours: 8,
+          standardWorkHours: 12,
         }
       : optionsOrFallbackRate || {};
 
   const {
     fallbackMonthlySalary = 0,
     fallbackSalaryPerMinute = 0,
-    standardWorkHours = 8,
+    standardWorkHours = 12,
   } = opts;
 
   const dateParts = parseDateKeyParts(
     (record && record.date) || (record && record.checkIn) || now()
   );
   const daysInMonth = getDaysInCalendarMonth(dateParts.year, dateParts.month);
-  const safeStandardHours = Math.max(1, Number(standardWorkHours) || 8);
+  const safeStandardHours = Math.max(1, Number(standardWorkHours) || 12);
   const monthlyStandardHours = daysInMonth * safeStandardHours;
 
   const effectiveMonthlySalary =
@@ -413,7 +413,7 @@ function calculateAttendanceSalary(
 async function enrichAttendanceRecordsWithSalary(records = [], settingsArg = null) {
   const settings = settingsArg || (await getSettings());
   const timezone = settings.timezone || 'Asia/Kolkata';
-  const standardWorkHours = Number(settings.standardWorkHours || 8);
+  const standardWorkHours = Number(settings.standardWorkHours || 12);
 
   if (!Array.isArray(records) || records.length === 0) {
     return {

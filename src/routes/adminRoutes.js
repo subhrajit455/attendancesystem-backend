@@ -261,8 +261,11 @@ router.get(
         ...obj,
         joiningDate: schedule.joiningDate,
         weeklyPayDate: schedule.weeklyPayDate,
+        weekCycleNumber: schedule.weekCycleNumber,
         monthlyPayDate: schedule.monthlyPayDate,
+        monthCycleNumber: schedule.monthCycleNumber,
         monthlyCycleDays: schedule.monthlyCycleDays,
+        standardWorkHours: Number(settings.standardWorkHours || 12),
         isLocked: Boolean(doc.lockedUntil && doc.lockedUntil > currentNow),
         hasOpenSession: Boolean(open),
         openSession: open,
@@ -392,6 +395,7 @@ router.patch(
   requireAdmin,
   asyncHandler(async (req, res) => {
     const {
+      name,
       totalSalary,
       monthlySalary,
       salaryPerMinute,
@@ -411,11 +415,24 @@ router.patch(
     }
 
     const oldState = {
+      name: staff.name,
       totalSalary: Number(staff.totalSalary || 0),
       salaryPerMinute: Number(staff.salaryPerMinute || 0),
       joiningDate: staff.joiningDate || null,
     };
 
+    if (name !== undefined) {
+      const cleanName = String(name).trim();
+      if (!cleanName) {
+        throw new AppError(
+          400,
+          'NAME_REQUIRED',
+          'Staff member name is required.',
+          'Enter the full name of the staff member.'
+        );
+      }
+      staff.name = cleanName;
+    }
     if (totalSalary !== undefined || monthlySalary !== undefined) {
       staff.totalSalary = parseMonthlySalary(totalSalary ?? monthlySalary);
     }
@@ -438,6 +455,7 @@ router.patch(
       targetId: staff.staffId,
       oldValue: oldState,
       newValue: {
+        name: staff.name,
         totalSalary: staff.totalSalary,
         salaryPerMinute: staff.salaryPerMinute,
         joiningDate: staff.joiningDate,
@@ -461,8 +479,11 @@ router.patch(
         ...staff.toJSON(),
         joiningDate: schedule.joiningDate,
         weeklyPayDate: schedule.weeklyPayDate,
+        weekCycleNumber: schedule.weekCycleNumber,
         monthlyPayDate: schedule.monthlyPayDate,
+        monthCycleNumber: schedule.monthCycleNumber,
         monthlyCycleDays: schedule.monthlyCycleDays,
+        standardWorkHours: Number(settings.standardWorkHours || 12),
       },
       serverTime: now(),
     });
@@ -765,7 +786,7 @@ router.post(
     };
     if (checkOutDate) {
       split = calculateDurationSplit(checkInDate, checkOutDate, {
-        standardWorkHours: settings.standardWorkHours || 8,
+        standardWorkHours: settings.standardWorkHours || 12,
         allowExtraHours: true,
       });
     }
@@ -793,7 +814,7 @@ router.post(
       {
         fallbackMonthlySalary: staff.totalSalary,
         fallbackSalaryPerMinute: staff.salaryPerMinute,
-        standardWorkHours: settings.standardWorkHours || 8,
+        standardWorkHours: settings.standardWorkHours || 12,
       }
     );
 
@@ -967,7 +988,7 @@ router.patch(
         );
       }
       const split = calculateDurationSplit(record.checkIn, record.checkOut, {
-        standardWorkHours: settings.standardWorkHours || 8,
+        standardWorkHours: settings.standardWorkHours || 12,
         allowExtraHours: true,
       });
       record.totalMinutes = split.totalMinutes;
@@ -1018,7 +1039,7 @@ router.patch(
     const salaryCalc = calculateAttendanceSalary(record, {
       fallbackMonthlySalary: fallbackMonthly,
       fallbackSalaryPerMinute: fallbackRate,
-      standardWorkHours: settings.standardWorkHours || 8,
+      standardWorkHours: settings.standardWorkHours || 12,
     });
     record.payableMinutes = salaryCalc.payableMinutes;
     record.totalSalary = salaryCalc.totalSalary;
@@ -1140,7 +1161,7 @@ router.patch(
     const salaryCalc = calculateAttendanceSalary(record, {
       fallbackMonthlySalary: fallbackMonthly,
       fallbackSalaryPerMinute: fallbackRate,
-      standardWorkHours: settings.standardWorkHours || 8,
+      standardWorkHours: settings.standardWorkHours || 12,
     });
     record.payableMinutes = salaryCalc.payableMinutes;
     record.totalSalary = salaryCalc.totalSalary;
