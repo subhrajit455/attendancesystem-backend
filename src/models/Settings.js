@@ -10,7 +10,7 @@ const settingsSchema = new mongoose.Schema(
     },
     qrTokenTtlSeconds: {
       type: Number,
-      default: 60,
+      default: 30,
       min: 15,
       max: 600,
     },

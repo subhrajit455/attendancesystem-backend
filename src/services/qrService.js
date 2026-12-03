@@ -77,7 +77,7 @@ async function getOrCreateDisplayQrToken({
 } = {}) {
   const currentNow = now();
   const settings = await getSettings();
-  const ttlSeconds = settings.qrTokenTtlSeconds || 60;
+  const ttlSeconds = settings.qrTokenTtlSeconds || 30;
 
   let qrDoc = null;
   if (!forceRotate) {
